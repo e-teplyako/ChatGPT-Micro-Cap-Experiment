@@ -7,77 +7,73 @@ is simply reorganised and commented for clarity.
 
 import matplotlib.pyplot as plt
 import pandas as pd
-import yfinance as yf
+import moexalgo as moex
 
-DATA_DIR = "Scripts and CSV Files"
+DATA_DIR = "Start Your Own"
 PORTFOLIO_CSV = f"{DATA_DIR}/chatgpt_portfolio_update.csv"
+BASELINE_DATE = pd.Timestamp("2025-06-27")
+BASELINE_EQUITY = 30000
 
 
 def load_portfolio_totals() -> pd.DataFrame:
     """Load portfolio equity history including a baseline row."""
     chatgpt_df = pd.read_csv(PORTFOLIO_CSV)
-    chatgpt_totals = chatgpt_df[chatgpt_df["Ticker"] == "TOTAL"].copy()
-    chatgpt_totals["Date"] = pd.to_datetime(chatgpt_totals["Date"])
+    chatgpt_totals = chatgpt_df[chatgpt_df["ticker"] == "TOTAL"].copy()
+    chatgpt_totals["date"] = pd.to_datetime(chatgpt_totals["date"])
 
-    baseline_date = pd.Timestamp("2025-06-27")
-    baseline_equity = 100
-    baseline_row = pd.DataFrame({"Date": [baseline_date], "Total Equity": [baseline_equity]})
-    return pd.concat([baseline_row, chatgpt_totals], ignore_index=True).sort_values("Date")
+    baseline_row = pd.DataFrame({"date": [BASELINE_DATE], "total_equity": [BASELINE_EQUITY]})
+    return pd.concat([baseline_row, chatgpt_totals], ignore_index=True).sort_values("date")
 
 
-def download_sp500(start_date: pd.Timestamp, end_date: pd.Timestamp) -> pd.DataFrame:
+def download_imoex(start_date: pd.Timestamp, end_date: pd.Timestamp) -> pd.DataFrame:
     """Download S&P 500 prices and normalise to a $100 baseline."""
-    sp500 = yf.download("^SPX", start=start_date, end=end_date + pd.Timedelta(days=1), progress=False)
-    sp500 = sp500.reset_index()
-    if isinstance(sp500.columns, pd.MultiIndex):
-        sp500.columns = sp500.columns.get_level_values(0)
-    spx_27_price = 6173.07
-    scaling_factor = 100 / spx_27_price
-    sp500["SPX Value ($100 Invested)"] = sp500["Close"] * scaling_factor
-    return sp500
-
+    ticker = moex.Ticker("IMOEX")
+    imoex = ticker.candles(start=start_date, end=end_date + pd.Timedelta(days=1), period=24)
+    imoex = imoex.reset_index()
+    if isinstance(imoex.columns, pd.MultiIndex):
+        imoex.columns = imoex.columns.get_level_values(0)
+    imoex["normalized"] = imoex["close"] / imoex["close"].iloc[0] * 100
+    return imoex
 
 def main() -> None:
     """Generate and display the comparison graph."""
     chatgpt_totals = load_portfolio_totals()
+    chatgpt_totals["total_equity"] = pd.to_numeric(chatgpt_totals["total_equity"], errors="coerce")
+    chatgpt_totals["normalized"] = chatgpt_totals["total_equity"] / chatgpt_totals["total_equity"].iloc[0] * 100
 
-    start_date = pd.Timestamp("2025-06-27")
-    end_date = chatgpt_totals["Date"].max()
-    sp500 = download_sp500(start_date, end_date)
+    end_date = chatgpt_totals["date"].max()
+    imoex = download_imoex(BASELINE_DATE, end_date)
 
-    plt.figure(figsize=(10, 6))
+    plt.figure(figsize=(12, 6))
     plt.style.use("seaborn-v0_8-whitegrid")
     plt.plot(
-        chatgpt_totals["Date"],
-        chatgpt_totals["Total Equity"],
-        label="ChatGPT ($100 Invested)",
+        chatgpt_totals["date"],
+        chatgpt_totals["normalized"],
+        label="ChatGPT",
         marker="o",
         color="blue",
         linewidth=2,
     )
     plt.plot(
-        sp500["Date"],
-        sp500["SPX Value ($100 Invested)"],
-        label="S&P 500 ($100 Invested)",
+        imoex["end"],
+        imoex["normalized"],
+        label="IMOEX",
         marker="o",
         color="orange",
         linestyle="--",
         linewidth=2,
     )
 
-    final_date = chatgpt_totals["Date"].iloc[-1]
-    final_chatgpt = float(chatgpt_totals["Total Equity"].iloc[-1])
-    final_spx = sp500["SPX Value ($100 Invested)"].iloc[-1]
+    final_date = chatgpt_totals["date"].iloc[-1]
+    final_chatgpt = float(chatgpt_totals["normalized"].iloc[-1])
+    final_spx = imoex["normalized"].iloc[-1]
 
-    plt.text(final_date, final_chatgpt + 0.3, f"+{final_chatgpt - 100:.1f}%", color="blue", fontsize=9)
-    plt.text(final_date, final_spx + 0.9, f"+{final_spx - 100:.1f}%", color="orange", fontsize=9)
+    plt.text(final_date, final_chatgpt + 0.3, f"{final_chatgpt - 100:.1f}%", color="blue", fontsize=12)
+    plt.text(final_date, final_spx + 0.9, f"{final_spx - 100:.1f}%", color="orange", fontsize=12)
 
-    drawdown_date = pd.Timestamp("2025-07-11")
-    drawdown_value = 102.46
-    plt.text(drawdown_date + pd.Timedelta(days=0.5), drawdown_value - 0.5, "-7% Drawdown", color="red", fontsize=9)
-    plt.title("ChatGPT's Micro Cap Portfolio vs. S&P 500")
-    plt.xlabel("Date")
-    plt.ylabel("Value of $100 Investment")
+    plt.title("Портфель ChatGPT vs. IMOEX")
+    plt.xlabel("Дата")
+    plt.ylabel("Стоимость инвестиций")
     plt.xticks(rotation=15)
     plt.legend()
     plt.grid(True)

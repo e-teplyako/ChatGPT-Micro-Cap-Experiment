@@ -5,12 +5,14 @@ results. It is intentionally lightweight and avoids changing existing
 logic or behaviour.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
+
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import yfinance as yf
+import moexalgo as moex
 from typing import Any, cast
 import os
 
@@ -57,14 +59,13 @@ def process_portfolio(
         ``DataFrame`` before any processing so that downstream code only deals
         with a single type.
     cash:
-        Cash balance available for trading.
+        cash_balance available for trading.
 
     Returns
     -------
     tuple[pd.DataFrame, float]
-        Updated portfolio and cash balance.
+        Updated portfolio and cash_balance.
     """
-
     if isinstance(portfolio, pd.DataFrame):
         portfolio_df = portfolio.copy()
     elif isinstance(portfolio, (dict, list)):
@@ -92,7 +93,7 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
             try:
                 ticker = input("Enter ticker symbol: ").strip().upper()
                 shares = float(input("Enter number of shares: "))
-                buy_price = float(input("Enter buy price: "))
+                buy_price = float(input("Enter buy_price: "))
                 stop_loss = float(input("Enter stop loss: "))
                 if shares <= 0 or buy_price <= 0 or stop_loss <= 0:
                     raise ValueError
@@ -124,26 +125,29 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
         shares = int(stock["shares"])
         cost = stock["buy_price"]
         stop = stock["stop_loss"]
-        data = yf.Ticker(ticker).history(period="1d")
+        ticker1 = moex.Ticker(ticker)
+        yesterday = datetime.today().date() - timedelta(days=1)
+        yesterday2 = datetime.today().date() - timedelta(days=4)
+        data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
 
         if data.empty:
             print(f"No data for {ticker}")
             row = {
-                "Date": today,
-                "Ticker": ticker,
-                "Shares": shares,
-                "Cost Basis": cost,
-                "Stop Loss": stop,
-                "Current Price": "",
-                "Total Value": "",
-                "PnL": "",
-                "Action": "NO DATA",
-                "Cash Balance": "",
-                "Total Equity": "",
+                "date": today,
+                "ticker": ticker,
+                "shares": shares,
+                "cost_basis": cost,
+                "stop_loss": stop,
+                "current_price": "",
+                "total_value": "",
+                "pnl": "",
+                "action": "NO DATA",
+                "cash_balance": "",
+                "total_equity": "",
             }
         else:
-            low_price = round(float(data["Low"].iloc[-1]), 2)
-            close_price = round(float(data["Close"].iloc[-1]), 2)
+            low_price = round(float(data["low"].iloc[-1]), 2)
+            close_price = round(float(data["close"].iloc[-1]), 2)
 
             if low_price <= stop:
                 price = stop
@@ -161,41 +165,41 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
                 total_pnl += pnl
 
             row = {
-                "Date": today,
-                "Ticker": ticker,
-                "Shares": shares,
-                "Cost Basis": cost,
-                "Stop Loss": stop,
-                "Current Price": price,
-                "Total Value": value,
-                "PnL": pnl,
-                "Action": action,
-                "Cash Balance": "",
-                "Total Equity": "",
+                "date": today,
+                "ticker": ticker,
+                "shares": shares,
+                "cost_basis": cost,
+                "stop_loss": stop,
+                "current_price": price,
+                "total_value": value,
+                "pnl": pnl,
+                "action": action,
+                "cash_balance": "",
+                "total_equity": "",
             }
 
         results.append(row)
 
     # Append TOTAL summary row
     total_row = {
-        "Date": today,
-        "Ticker": "TOTAL",
-        "Shares": "",
-        "Cost Basis": "",
-        "Stop Loss": "",
-        "Current Price": "",
-        "Total Value": round(total_value, 2),
-        "PnL": round(total_pnl, 2),
-        "Action": "",
-        "Cash Balance": round(cash, 2),
-        "Total Equity": round(total_value + cash, 2),
+        "date": today,
+        "ticker": "TOTAL",
+        "shares": "",
+        "cost_basis": "",
+        "stop_loss": "",
+        "current_price": "",
+        "total_value": round(total_value, 2),
+        "pnl": round(total_pnl, 2),
+        "action": "",
+        "cash_balance": round(cash, 2),
+        "total_equity": round(total_value + cash, 2),
     }
     results.append(total_row)
 
     df = pd.DataFrame(results)
     if PORTFOLIO_CSV.exists():
         existing = pd.read_csv(PORTFOLIO_CSV)
-        existing = existing[existing["Date"] != today]
+        existing = existing[existing["date"] != today]
         print("rows for today already logged, not saving results to CSV...")
         df = pd.concat([existing, df], ignore_index=True)
 
@@ -213,12 +217,12 @@ def log_sell(
 ) -> pd.DataFrame:
     """Record a stop-loss sale in ``TRADE_LOG_CSV`` and remove the ticker."""
     log = {
-        "Date": today,
-        "Ticker": ticker,
-        "Shares Sold": shares,
+        "date": today,
+        "ticker": ticker,
+        "shares Sold": shares,
         "Sell Price": price,
-        "Cost Basis": cost,
-        "PnL": pnl,
+        "cost_basis": cost,
+        "pnl": pnl,
         "Reason": "AUTOMATED SELL - STOPLOSS TRIGGERED",
     }
 
@@ -250,32 +254,36 @@ def log_manual_buy(
         print("Returning...")
         return cash, chatgpt_portfolio
 
-    data = yf.download(ticker, period="1d")
+    ticker1 = moex.Ticker(ticker)
+    yesterday = datetime.today().date() - timedelta(days=1)
+    yesterday2 = datetime.today().date() - timedelta(days=4)
+    data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
     data = cast(pd.DataFrame, data)
+
     if data.empty:
         print(f"Manual buy for {ticker} failed: no market data available.")
         return cash, chatgpt_portfolio
-    day_high = float(data["High"].iloc[-1].item())
-    day_low = float(data["Low"].iloc[-1].item())
-    if not (day_low <= buy_price <= day_high):
-        print(
-            f"Manual buy for {ticker} at {buy_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
-        )
-        return cash, chatgpt_portfolio
+    #day_high = float(data["High"].iloc[-1].item())
+    #day_low = float(data["Low"].iloc[-1].item())
+    #if not (day_low <= buy_price <= day_high):
+    #    print(
+    #        f"Manual buy for {ticker} at {buy_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
+    #    )
+    #    return cash, chatgpt_portfolio
     if buy_price * shares > cash:
         print(
-            f"Manual buy for {ticker} failed: cost {buy_price * shares} exceeds cash balance {cash}."
+            f"Manual buy for {ticker} failed: cost {buy_price * shares} exceeds cash_balance {cash}."
         )
         return cash, chatgpt_portfolio
     pnl = 0.0
 
     log = {
-        "Date": today,
-        "Ticker": ticker,
-        "Shares Bought": shares,
-        "Buy Price": buy_price,
-        "Cost Basis": buy_price * shares,
-        "PnL": pnl,
+        "date": today,
+        "ticker": ticker,
+        "shares Bought": shares,
+        "buy_price": buy_price,
+        "cost_basis": buy_price * shares,
+        "pnl": pnl,
         "Reason": "MANUAL BUY - New position",
     }
 
@@ -293,9 +301,9 @@ def log_manual_buy(
         new_trade = {
             "ticker": ticker,
             "shares": shares,
-            "stop_loss": stoploss,
-            "buy_price": buy_price,
-            "cost_basis": buy_price * shares,
+            "Stop_loss": stoploss,
+            "Buy_price": buy_price,
+            "Cost_basis": buy_price * shares,
         }
         chatgpt_portfolio = pd.concat(
             [chatgpt_portfolio, pd.DataFrame([new_trade])], ignore_index=True
@@ -339,30 +347,34 @@ If this is a mistake, enter 1. """
             f"Manual sell for {ticker} failed: trying to sell {shares_sold} shares but only own {total_shares}."
         )
         return cash, chatgpt_portfolio
-    data = yf.download(ticker, period="1d")
+    ticker1 = moex.Ticker(ticker)
+    yesterday = datetime.today().date() - timedelta(days=1)
+    yesterday2 = datetime.today().date() - timedelta(days=4)
+    data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
     data = cast(pd.DataFrame, data)
+
     if data.empty:
         print(f"Manual sell for {ticker} failed: no market data available.")
         return cash, chatgpt_portfolio
-    day_high = float(data["High"].iloc[-1])
-    day_low = float(data["Low"].iloc[-1])
-    if not (day_low <= sell_price <= day_high):
-        print(
-            f"Manual sell for {ticker} at {sell_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
-        )
-        return cash, chatgpt_portfolio
+    #day_high = float(data["High"].iloc[-1])
+    #day_low = float(data["Low"].iloc[-1])
+    #if not (day_low <= sell_price <= day_high):
+    #    print(
+    #        f"Manual sell for {ticker} at {sell_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
+     #   )
+    #    return cash, chatgpt_portfolio
     buy_price = float(ticker_row["buy_price"].item())
     cost_basis = buy_price * shares_sold
     pnl = sell_price * shares_sold - cost_basis
     log = {
-        "Date": today,
-        "Ticker": ticker,
-        "Shares Bought": "",
-        "Buy Price": "",
-        "Cost Basis": cost_basis,
-        "PnL": pnl,
+        "date": today,
+        "ticker": ticker,
+        "shares Bought": "",
+        "buy_price": "",
+        "cost_basis": cost_basis,
+        "pnl": pnl,
         "Reason": f"MANUAL SELL - {reason}",
-        "Shares Sold": shares_sold,
+        "shares Sold": shares_sold,
         "Sell Price": sell_price,
     }
     if os.path.exists(TRADE_LOG_CSV):
@@ -392,33 +404,36 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     portfolio_dict: list[dict[str, object]] = chatgpt_portfolio.to_dict(orient="records")
 
     print(f"prices and updates for {today}")
-    for stock in portfolio_dict + [{"ticker": "^RUT"}] + [{"ticker": "IWO"}] + [{"ticker": "XBI"}]:
+    for stock in portfolio_dict:
         ticker = stock["ticker"]
         try:
-            data = yf.download(ticker, period="2d", progress=False)
+            ticker1 = moex.Ticker(ticker)
+            yesterday = datetime.today().date() - timedelta(days=1)
+            yesterday2 = datetime.today().date() - timedelta(days=4)
+            data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
             data = cast(pd.DataFrame, data)
             if data.empty or len(data) < 2:
                 print(f"Data for {ticker} was empty or incomplete.")
                 continue
-            price = float(data["Close"].iloc[-1].item())
-            last_price = float(data["Close"].iloc[-2].item())
+            price = float(data["close"].iloc[-1].item())
+            last_price = float(data["close"].iloc[-2].item())
 
             percent_change = ((price - last_price) / last_price) * 100
-            volume = float(data["Volume"].iloc[-1].item())
+            volume = float(data["volume"].iloc[-1].item())
         except Exception as e:
             raise Exception(f"Download for {ticker} failed. {e} Try checking internet connection.")
         print(f"{ticker} closing price: {price:.2f}")
-        print(f"{ticker} volume for today: ${volume:,}")
+        print(f"{ticker} volume for today: RUB {volume:,}")
         print(f"percent change from the day before: {percent_change:.2f}%")
     chatgpt_df = pd.read_csv(PORTFOLIO_CSV)
 
     # Filter TOTAL rows and get latest equity
-    chatgpt_totals = chatgpt_df[chatgpt_df["Ticker"] == "TOTAL"].copy()
-    chatgpt_totals["Date"] = pd.to_datetime(chatgpt_totals["Date"])
-    final_date = chatgpt_totals["Date"].max()
-    final_value = chatgpt_totals[chatgpt_totals["Date"] == final_date]
-    final_equity = float(final_value["Total Equity"].values[0])
-    equity_series = chatgpt_totals["Total Equity"].astype(float).reset_index(drop=True)
+    chatgpt_totals = chatgpt_df[chatgpt_df["ticker"] == "TOTAL"].copy()
+    chatgpt_totals["date"] = pd.to_datetime(chatgpt_totals["date"])
+    final_date = chatgpt_totals["date"].max()
+    final_value = chatgpt_totals[chatgpt_totals["date"] == final_date]
+    final_equity = float(final_value["total_equity"].values[0])
+    equity_series = chatgpt_totals["total_equity"].astype(float).reset_index(drop=True)
 
     # Daily returns
     daily_pct = equity_series.pct_change().dropna()
@@ -444,25 +459,27 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     # Output
     print(f"Total Sharpe Ratio over {n_days} days: {sharpe_total:.4f}")
     print(f"Total Sortino Ratio over {n_days} days: {sortino_total:.4f}")
-    print(f"Latest ChatGPT Equity: ${final_equity:.2f}")
+    print(f"Latest ChatGPT Equity: RUB {final_equity:.2f}")
     # Get S&P 500 data
-    spx = yf.download("^SPX", start="2025-06-27", end=final_date + pd.Timedelta(days=1), progress=False)
-    spx = cast(pd.DataFrame, spx)
-    spx = spx.reset_index()
+    ticker1 = moex.Ticker("IMOEX")
+    yesterday = final_date.date() + timedelta(days=1)
+    imoex = ticker1.candles(start="2025-06-27", end=yesterday, period=24)
+    imoex = cast(pd.DataFrame, imoex)
+    imoex = imoex.reset_index()
 
     # Normalize to $100
-    initial_price = spx["Close"].iloc[0].item()
-    price_now = spx["Close"].iloc[-1].item()
+    initial_price = imoex["close"].iloc[0].item()
+    price_now = imoex["close"].iloc[-1].item()
     scaling_factor = 100 / initial_price
-    spx_value = price_now * scaling_factor
-    print(f"$100 Invested in the S&P 500: ${spx_value:.2f}")
+    imoex_value = price_now * scaling_factor
+    print(f"RUB 100 Invested in the IMOEX: RUB {imoex_value:.2f}")
     print(f"today's portfolio: {chatgpt_portfolio}")
-    print(f"cash balance: {cash}")
+    print(f"cash_balance: {cash}")
 
     print(
         "Here are is your update for today. You can make any changes you see fit (if necessary),\n"
         "but you may not use deep research. You do have to ask premissons for any changes, as you have full control.\n"
-        "You can however use the Internet and check current prices for potenial buys."
+        "You can however use the Internet and check current_prices for potenial buys."
     )
 
 
@@ -486,7 +503,7 @@ def main(file: str, data_dir: Path | None = None) -> None:
 def load_latest_portfolio_state(
     file: str,
 ) -> tuple[pd.DataFrame | list[dict[str, Any]], float]:
-    """Load the most recent portfolio snapshot and cash balance.
+    """Load the most recent portfolio snapshot and cash_balance.
 
     Parameters
     ----------
@@ -497,7 +514,7 @@ def load_latest_portfolio_state(
     -------
     tuple[pd.DataFrame | list[dict[str, Any]], float]
         A representation of the latest holdings (either an empty DataFrame or a
-        list of row dictionaries) and the associated cash balance.
+        list of row dictionaries) and the associated cash_balance.
     """
 
     df = pd.read_csv(file)
@@ -513,25 +530,25 @@ def load_latest_portfolio_state(
                 "Cash could not be converted to float datatype. Please enter a valid number."
             )
         return portfolio, cash
-    non_total = df[df["Ticker"] != "TOTAL"].copy()
-    non_total["Date"] = pd.to_datetime(non_total["Date"])
+    non_total = df[df["ticker"] != "TOTAL"].copy()
+    non_total["date"] = pd.to_datetime(non_total["date"])
 
-    latest_date = non_total["Date"].max()
+    latest_date = non_total["date"].max()
 
     # Get all tickers from the latest date
-    latest_tickers = non_total[non_total["Date"] == latest_date].copy()
-    latest_tickers.drop(columns=["Date", "Cash Balance", "Total Equity", "Action", "Current Price", "PnL", "Total Value"], inplace=True)
-    latest_tickers.rename(columns={"Cost Basis": "buy_price", "Shares": "shares"}, inplace=True)
+    latest_tickers = non_total[non_total["date"] == latest_date].copy()
+    latest_tickers.drop(columns=["date", "cash_balance", "total_equity", "action", "current_price", "pnl", "total_value"], inplace=True)
+    latest_tickers.rename(columns={"cost_basis": "buy_price", "shares": "shares"}, inplace=True)
     latest_tickers['cost_basis'] = latest_tickers['shares'] * latest_tickers['buy_price']
     latest_tickers = latest_tickers.reset_index(drop=True).to_dict(orient='records')
-    df = df[df["Ticker"] == "TOTAL"]  # Only the total summary rows
-    df["Date"] = pd.to_datetime(df["Date"])
-    latest = df.sort_values("Date").iloc[-1]
-    cash = float(latest["Cash Balance"])
+    df = df[df["ticker"] == "TOTAL"]  # Only the total summary rows
+    df["date"] = pd.to_datetime(df["date"])
+    latest = df.sort_values("date").iloc[-1]
+    cash = float(latest["cash_balance"])
     return latest_tickers, cash
 
 if __name__ == "__main__":
     
-    main("Scripts and CSV Files/chatgpt_portfolio_update.csv", Path.cwd())
+    main("Start Your Own/chatgpt_portfolio_update.csv", Path.cwd())
     
 

@@ -11,6 +11,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 import yfinance as yf
+import moexalgo as moex
 from typing import cast
 
 DATA_DIR = Path(__file__).resolve().parent
@@ -63,19 +64,17 @@ def load_portfolio_details(
     return pd.concat([baseline_row, chatgpt_totals], ignore_index=True).sort_values("Date")
 
 
-def download_sp500(start_date: pd.Timestamp, end_date: pd.Timestamp) -> pd.DataFrame:
+def download_imoex(start_date: pd.Timestamp, end_date: pd.Timestamp) -> pd.DataFrame:
     """Download S&P 500 prices and normalise to a $100 baseline."""
-    sp500 = yf.download(
-        "^SPX", start=start_date, end=end_date + pd.Timedelta(days=1), progress=False
-    )
-    sp500 = cast(pd.DataFrame, sp500)
-    sp500 = sp500.reset_index()
-    if isinstance(sp500.columns, pd.MultiIndex):
-        sp500.columns = sp500.columns.get_level_values(0)
-    spx_27_price = 6173.07
-    scaling_factor = 100 / spx_27_price
-    sp500["SPX Value ($100 Invested)"] = sp500["Close"] * scaling_factor
-    return sp500
+    ticker = moex.Ticker("IMOEX")
+    imoex = ticker.candles(start=start_date, end=end_date + pd.Timedelta(days=1))
+    imoex = imoex.reset_index()
+    if isinstance(imoex.columns, pd.MultiIndex):
+        imoex.columns = imoex.columns.get_level_values(0)
+    imoex_27_price = 2806.11
+    scaling_factor = 100 / imoex_27_price
+    imoex["SPX Value ($100 Invested)"] = imoex["close"] * scaling_factor
+    return imoex
 
 
 def main(
@@ -110,7 +109,8 @@ def main(
     if start_date > end_date:
         raise SystemExit("Start date must be on or before end date.")
 
-    sp500 = download_sp500(start_date, end_date)
+    imoex = download_imoex(start_date, end_date)
+    print ("IMOEX = ", imoex)
 
     plt.figure(figsize=(10, 6))
     plt.style.use("seaborn-v0_8-whitegrid")
@@ -123,8 +123,8 @@ def main(
         linewidth=2,
     )
     plt.plot(
-        sp500["Date"],
-        sp500["SPX Value ($100 Invested)"],
+        imoex["Date"],
+        imoex["SPX Value ($100 Invested)"],
         label="S&P 500 ($100 Invested)",
         marker="o",
         color="orange",
@@ -134,7 +134,7 @@ def main(
 
     final_date = chatgpt_totals["Date"].iloc[-1]
     final_chatgpt = float(chatgpt_totals["Total Equity"].iloc[-1])
-    final_spx = sp500["SPX Value ($100 Invested)"].iloc[-1]
+    final_spx = imoex["SPX Value ($100 Invested)"].iloc[-1]
 
     plt.text(
         final_date, final_chatgpt + 0.3, f"+{final_chatgpt - baseline_equity:.1f}%", color="blue", fontsize=9
