@@ -11,7 +11,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 import moexalgo as moex
 from typing import Any, cast
 import os
@@ -20,6 +19,7 @@ import os
 DATA_DIR = Path(".")
 PORTFOLIO_CSV = DATA_DIR / "chatgpt_portfolio_update.csv"
 TRADE_LOG_CSV = DATA_DIR / "chatgpt_trade_log.csv"
+BASELINE_DATE = pd.Timestamp("2025-06-27")
 
 
 def set_data_dir(data_dir: Path) -> None:
@@ -125,10 +125,7 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
         shares = int(stock["shares"])
         cost = stock["buy_price"]
         stop = stock["stop_loss"]
-        ticker1 = moex.Ticker(ticker)
-        yesterday = datetime.today().date() - timedelta(days=1)
-        yesterday2 = datetime.today().date() - timedelta(days=4)
-        data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
+        data = get_moex_data(ticker, 1)
 
         if data.empty:
             print(f"No data for {ticker}")
@@ -147,7 +144,7 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
             }
         else:
             low_price = round(float(data["low"].iloc[-1]), 2)
-            close_price = round(float(data["close"].iloc[-1]), 2)
+            close_price = round(float(data["close"].iloc[-1]), 2)            
 
             if low_price <= stop:
                 price = stop
@@ -254,22 +251,18 @@ def log_manual_buy(
         print("Returning...")
         return cash, chatgpt_portfolio
 
-    ticker1 = moex.Ticker(ticker)
-    yesterday = datetime.today().date() - timedelta(days=1)
-    yesterday2 = datetime.today().date() - timedelta(days=4)
-    data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
-    data = cast(pd.DataFrame, data)
+    data = get_moex_data(ticker, 1)
 
     if data.empty:
         print(f"Manual buy for {ticker} failed: no market data available.")
         return cash, chatgpt_portfolio
-    #day_high = float(data["High"].iloc[-1].item())
-    #day_low = float(data["Low"].iloc[-1].item())
-    #if not (day_low <= buy_price <= day_high):
-    #    print(
-    #        f"Manual buy for {ticker} at {buy_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
-    #    )
-    #    return cash, chatgpt_portfolio
+    day_high = float(data["high"].iloc[-1].item())
+    day_low = float(data["low"].iloc[-1].item())
+    if not (day_low <= buy_price <= day_high):
+        print(
+            f"Manual buy for {ticker} at {buy_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
+        )
+        return cash, chatgpt_portfolio
     if buy_price * shares > cash:
         print(
             f"Manual buy for {ticker} failed: cost {buy_price * shares} exceeds cash_balance {cash}."
@@ -347,22 +340,19 @@ If this is a mistake, enter 1. """
             f"Manual sell for {ticker} failed: trying to sell {shares_sold} shares but only own {total_shares}."
         )
         return cash, chatgpt_portfolio
-    ticker1 = moex.Ticker(ticker)
-    yesterday = datetime.today().date() - timedelta(days=1)
-    yesterday2 = datetime.today().date() - timedelta(days=4)
-    data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
-    data = cast(pd.DataFrame, data)
+    
+    data = get_moex_data(ticker, 1)
 
     if data.empty:
         print(f"Manual sell for {ticker} failed: no market data available.")
         return cash, chatgpt_portfolio
-    #day_high = float(data["High"].iloc[-1])
-    #day_low = float(data["Low"].iloc[-1])
-    #if not (day_low <= sell_price <= day_high):
-    #    print(
-    #        f"Manual sell for {ticker} at {sell_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
-     #   )
-    #    return cash, chatgpt_portfolio
+    day_high = float(data["high"].iloc[-1])
+    day_low = float(data["low"].iloc[-1])
+    if not (day_low <= sell_price <= day_high):
+        print(
+            f"Manual sell for {ticker} at {sell_price} failed: price outside today's range {round(day_low, 2)}-{round(day_high, 2)}."
+        )
+        return cash, chatgpt_portfolio
     buy_price = float(ticker_row["buy_price"].item())
     cost_basis = buy_price * shares_sold
     pnl = sell_price * shares_sold - cost_basis
@@ -407,17 +397,12 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     for stock in portfolio_dict:
         ticker = stock["ticker"]
         try:
-            ticker1 = moex.Ticker(ticker)
-            yesterday = datetime.today().date() - timedelta(days=1)
-            yesterday2 = datetime.today().date() - timedelta(days=4)
-            data = ticker1.candles(start=yesterday2, end=yesterday, period=24)
-            data = cast(pd.DataFrame, data)
+            data = get_moex_data(ticker, 2)
             if data.empty or len(data) < 2:
                 print(f"Data for {ticker} was empty or incomplete.")
                 continue
             price = float(data["close"].iloc[-1].item())
             last_price = float(data["close"].iloc[-2].item())
-
             percent_change = ((price - last_price) / last_price) * 100
             volume = float(data["volume"].iloc[-1].item())
         except Exception as e:
@@ -460,14 +445,13 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     print(f"Total Sharpe Ratio over {n_days} days: {sharpe_total:.4f}")
     print(f"Total Sortino Ratio over {n_days} days: {sortino_total:.4f}")
     print(f"Latest ChatGPT Equity: RUB {final_equity:.2f}")
-    # Get S&P 500 data
-    ticker1 = moex.Ticker("IMOEX")
-    yesterday = final_date.date() + timedelta(days=1)
-    imoex = ticker1.candles(start="2025-06-27", end=yesterday, period=24)
+    # Get IMOEX data
+    ticker = moex.Ticker("IMOEX")
+    imoex = ticker.candles(start=BASELINE_DATE, end=pd.Timestamp(datetime.today().date()), period=24)
     imoex = cast(pd.DataFrame, imoex)
     imoex = imoex.reset_index()
 
-    # Normalize to $100
+    # Normalize to 100
     initial_price = imoex["close"].iloc[0].item()
     price_now = imoex["close"].iloc[-1].item()
     scaling_factor = 100 / initial_price
@@ -481,6 +465,24 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
         "but you may not use deep research. You do have to ask premissons for any changes, as you have full control.\n"
         "You can however use the Internet and check current_prices for potenial buys."
     )
+
+def get_moex_data(ticker: str, period: int) -> pd.DataFrame:
+    if (period < 1):
+        raise Exception(f"Download for {ticker} failed. Incorrect value for period.")
+    add_to_period: int = period // 7
+    if (add_to_period == 0):
+        add_to_period = 2
+    else:
+        add_to_period *= 2
+
+    start_date = datetime.today().date() - timedelta(days=period + add_to_period)
+    end_date = datetime.today().date()
+
+    moex_ticker = moex.Ticker(ticker)
+    data = moex_ticker.candles(start=start_date, end=end_date, period=24)
+    data = cast(pd.DataFrame, data)
+    data = data.tail(period)
+    return data
 
 
 def main(file: str, data_dir: Path | None = None) -> None:
